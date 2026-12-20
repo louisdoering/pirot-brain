@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pirot Brain</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <div class="side-top" data-drag>
+      <div class="brand" data-drag><canvas id="logoBird" aria-hidden="true"></canvas><span>Pirot Brain</span></div>
+    </div>
+    <nav class="nav">
+      <button class="nav-i" id="navSearch"><i data-px="search"></i><span>Search</span><kbd>⌘K</kbd></button>
+      <button class="nav-i" data-view="graph"><i data-px="graph"></i><span>Graph</span></button>
+      <button class="nav-i" data-view="activity"><i data-px="activity"></i><span>Activity</span><b class="badge" id="actBadge" hidden></b></button>
+      <button class="nav-i" data-view="health" title="What needs care in your brain"><i data-px="health"></i><span>Health</span><b class="badge quiet" id="hlBadge" hidden></b></button>
+      <button class="nav-i" data-view="review" title="Memories your AI wrote that wait for you"><i data-px="review"></i><span>Review</span><b class="badge quiet" id="revBadge" hidden></b></button>
+    </nav>
+    <div class="side-scroll">
+      <div class="sec"><span>Memories</span><button class="ghost-ic" id="newBtn" title="New memory (⌘N)" aria-label="New memory"><i data-px="plus"></i></button></div>
+      <div id="tree" class="tree" role="tree"></div>
+      <div class="sec"><span>Linked folders</span><button class="ghost-ic" id="linkBtn" title="Link a folder" aria-label="Link a folder"><i data-px="plus"></i></button></div>
+      <div id="srcTree" class="tree" role="tree"></div>
+    </div>
+    <div class="side-foot">
+      <div class="heal" id="healNote" hidden></div>
+      <button class="ais" id="aiLive" hidden title="Connected AIs: open AI access"></button>
+      <button class="nav-i" id="setBtn"><i data-px="settings"></i><span>Settings</span><kbd>⌘,</kbd></button>
+    </div>
+  </aside>
+
+  <main id="main">
+    <header class="bar" data-drag>
+      <div class="crumbs" id="crumbs" data-drag></div>
+      <div class="bar-r" id="stats" data-drag></div>
+    </header>
+
+    <section id="v-graph" class="view on">
+      <canvas id="graph" aria-label="Memory graph"></canvas>
+      <div class="legend" id="legend"></div>
+      <div class="gmodes" id="gmodes" role="radiogroup" aria-label="Show in the graph">
+        <button data-gm="" class="on">All</button><button data-gm="fresh" title="Changed in the last 14 days">Recent</button><button data-gm="ai" title="Written by an AI">By AI</button><button data-gm="care" title="Notes with a problem Health found">Needs care</button><button data-gm="archive" title="Not changed or used for 90 days, or replaced">Archive</button>
+      </div>
+      <div class="zoom">
+        <button id="zIn" title="Zoom in" aria-label="Zoom in"><i data-px="plus"></i></button>
+        <button id="zOut" title="Zoom out" aria-label="Zoom out"><i data-px="minus"></i></button>
+        <button id="zFit" title="Fit (F)" aria-label="Fit graph"><i data-px="fit"></i></button>
+      </div>
+      <div id="pirot" title="Pirot">
+        <div class="bubble" id="bubble" role="status" aria-live="polite"></div>
+        <canvas id="bird"></canvas>
+      </div>
+      <div class="empty-graph" id="emptyGraph" hidden>
+        <p>Your brain is empty.</p>
+        <button class="btn" data-act="new">New memory</button>
+        <button class="btn ghost" data-act="link">Link a folder</button>
+      </div>
+    </section>
+
+    <section id="v-activity" class="view">
+      <div class="act-wrap">
+        <h1 class="act-h">Activity</h1>
+        <p class="act-sum" id="actSum"></p>
+        <div id="actList"></div>
+      </div>
+    </section>
+
+    <section id="v-review" class="view">
+      <div class="act-wrap">
+        <h1 class="act-h">Review</h1>
+        <p class="act-sum" id="revSum"></p>
+        <div id="revList"></div>
+      </div>
+    </section>
+
+    <section id="v-health" class="view">
+      <div class="act-wrap">
+        <h1 class="act-h">Health</h1>
+        <p class="act-sum" id="hlSum"></p>
+        <div id="hlBody"></div>
+      </div>
+    </section>
+
+    <article id="doc" aria-label="Memory">
+      <div class="doc-bar" data-drag>
+        <div class="doc-path" id="docPath" data-drag></div>
+        <span class="saved" id="saved"></span>
+        <button class="ghost-btn" id="dEdit" title="Edit (⌘E)">Edit</button>
+        <button class="ghost-ic" id="dWide" title="Open as full page" aria-label="Toggle full page"><i data-px="wide"></i></button>
+        <button class="ghost-ic" id="dMore" title="More" aria-label="More actions"><i data-px="more"></i></button>
+        <button class="ghost-ic" id="dClose" title="Close (Esc)" aria-label="Close"><i data-px="close"></i></button>
+        <div class="menu" id="dMenu" hidden>
+          <button data-m="reveal">Show in Finder</button>
+          <button data-m="origin">Open original file</button>
+          <button data-m="copy">Copy link [[…]]</button>
+          <button data-m="delete" class="danger">Move to trash</button>
+        </div>
+      </div>
+      <div class="doc-scroll" id="docScroll">
+        <div class="doc-in">
+          <h1 class="d-title" id="dTitle"></h1>
+          <input class="d-title-in" id="dTitleIn" aria-label="Title" hidden>
+          <div id="props"></div>
+          <div class="d-body" id="dBody"></div>
+          <textarea class="d-edit" id="dText" spellcheck="false" hidden aria-label="Markdown"></textarea>
+          <div class="refs" id="refs"></div>
+        </div>
+      </div>
+    </article>
+  </main>
+</div>
+
+<div class="overlay" id="palette" hidden>
+  <div class="px-shadow"><div class="pal" role="dialog" aria-label="Search">
+    <div class="pal-in"><i data-px="search"></i><input id="palIn" placeholder="Search memories and files, or type a command" autocomplete="off" spellcheck="false"></div>
+    <ul class="pal-list" id="palList" role="listbox"></ul>
+    <div class="pal-foot" id="palFoot"></div>
+  </div></div>
+</div>
+
+<div class="overlay" id="settings" hidden>
+  <div class="px-shadow"><div class="set" role="dialog" aria-label="Settings">
+    <nav class="set-nav" id="setNav">
+      <button data-s="appearance" class="on">Appearance</button>
+      <button data-s="folders">Linked folders</button>
+      <button data-s="ai">AI access</button>
+      <button data-s="storage">Storage</button>
+    </nav>
+    <div class="set-body" id="setBody"></div>
+    <button class="ghost-ic set-x" id="setClose" aria-label="Close settings"><i data-px="close"></i></button>
+  </div></div>
+</div>
+
+<div id="dropzone" hidden><div><i data-px="drop"></i><p>Drop a folder to link it</p><span>Pirot keeps a synced copy. Your original stays untouched.</span></div></div>
+<div id="splash" aria-hidden="true"><canvas id="splashCv"></canvas><div class="splash-t">Pirot Brain</div></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<div class="menu ctx" id="ctxMenu" hidden role="menu" tabindex="-1">
+  <button data-c="open">Open</button>
+  <button data-c="wide">Open as full page</button>
+  <button data-c="copy">Copy link [[…]]</button>
+  <button data-c="reveal">Show in Finder</button>
+  <hr>
+  <button data-c="delete" class="danger">Move to trash <kbd>⌫</kbd></button>
+</div>
+
+<script src="/bird.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

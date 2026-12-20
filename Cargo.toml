@@ -1,0 +1,20 @@
+[package]
+name = "pirot"
+version = "0.1.0"
+description = "Pirot Brain – lokales, token-sparendes Gedächtnis für Menschen und AI-Agents"
+edition = "2024"
+
+[dependencies]
+muda = "0.22"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+tao = "0.38.0"
+tiny_http = "0.12.0"
+wry = "0.58.2"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
