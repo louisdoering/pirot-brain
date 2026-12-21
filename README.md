@@ -14,6 +14,14 @@ Everything stays on your machine. One Rust binary, a native desktop window, no c
 
 ## Install on a Mac
 
+**Download** (Apple silicon, macOS 11 or later): get the zip from the [latest release](https://github.com/louisdoering/pirot-brain/releases/latest), unzip it and move `Pirot Brain.app` to your Applications folder.
+
+The app is not notarized by Apple, so macOS blocks it the first time. Try to open it once, then go to System Settings → Privacy & Security and click **Open Anyway**.
+
+On first start Pirot connects Claude Code and Codex if they are installed (see [Connect an AI](#connect-an-ai)). You can turn that off in Settings → AI access.
+
+**Build it yourself** (needs [Rust](https://rustup.rs)):
+
 ```bash
 ./scripts/build-mac.sh
 ```
