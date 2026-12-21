@@ -1,5 +1,8 @@
 # Pirot Brain
 
+[![CI](https://github.com/louisdoering/pirot-brain/actions/workflows/ci.yml/badge.svg)](https://github.com/louisdoering/pirot-brain/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 A local second brain for you and your AI. Your AI saves what it learns here, and any AI you use later can read all of it. Folders you already have on your computer can be linked in as synced copies, so an agent can search them in microseconds instead of crawling your disk.
 
 Everything stays on your machine. One Rust binary, a native desktop window, no cloud, no telemetry.
@@ -121,3 +124,12 @@ Everything under `.pirot/` except `config.json`, `inbox/`, `trash/`, `backups/` 
 ```bash
 cargo test
 ```
+
+## Contributing
+
+Issues and pull requests are welcome – see [CONTRIBUTING.md](CONTRIBUTING.md). Please read the
+[Code of Conduct](CODE_OF_CONDUCT.md) first. Security problems: see [SECURITY.md](SECURITY.md).
+
+## License
+
+MIT – see [LICENSE](LICENSE).
