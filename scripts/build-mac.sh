@@ -8,6 +8,7 @@ APP_NAME="Pirot Brain"
 DEST="$HOME/Applications"
 APP="$DEST/$APP_NAME.app"
 PORT=7777
+VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)"
 
 cd "$ROOT"
 
@@ -41,7 +42,7 @@ rm -rf "$ICONSET"
 python3 "$ROOT/scripts/make-icon.py" "$ICONSET" >/dev/null
 iconutil -c icns "$ICONSET" -o "$STAGE/Contents/Resources/AppIcon.icns"
 
-cat > "$STAGE/Contents/Info.plist" <<'PLIST'
+cat > "$STAGE/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -49,8 +50,8 @@ cat > "$STAGE/Contents/Info.plist" <<'PLIST'
     <key>CFBundleName</key><string>Pirot Brain</string>
     <key>CFBundleDisplayName</key><string>Pirot Brain</string>
     <key>CFBundleIdentifier</key><string>com.pirot.brain</string>
-    <key>CFBundleVersion</key><string>0.1.0</string>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundleVersion</key><string>$VERSION</string>
+    <key>CFBundleShortVersionString</key><string>$VERSION</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleExecutable</key><string>pirot</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>

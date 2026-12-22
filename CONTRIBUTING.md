@@ -13,7 +13,7 @@ Thanks for helping! Pirot Brain is small and local-first, so changes are easy to
 
 ```bash
 git clone https://github.com/louisdoering/pirot-brain && cd pirot-brain
-cargo test                    # 39 tests, should all pass
+cargo test                    # 45 tests, should all pass
 cargo run --release -- app    # opens the desktop window
 cargo run --release -- ask "question"   # command-line use
 scripts/build-mac.sh          # builds the macOS app bundle

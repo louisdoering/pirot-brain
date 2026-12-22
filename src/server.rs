@@ -29,9 +29,11 @@ fn decode(s: &str) -> String {
     while i < b.len() {
         match b[i] {
             b'+' => out.push(b' '),
-            b'%' if i + 2 < b.len() => {
-                if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                    out.push(v);
+            b'%' => {
+                // work on bytes: "%ä" must not cut a letter in half
+                let hex = |k: usize| b.get(k).and_then(|c| (*c as char).to_digit(16));
+                if let (Some(h), Some(l)) = (hex(i + 1), hex(i + 2)) {
+                    out.push((h * 16 + l) as u8);
                     i += 2;
                 } else {
                     out.push(b'%');
@@ -55,6 +57,20 @@ fn query(url: &str) -> (String, HashMap<String, String>) {
         })
         .collect();
     (path.to_string(), m)
+}
+
+/// Is this `host[:port]` this computer under the port we serve? Compared as a whole, so neither
+/// `localhost.example.com` nor a domain that points at 127.0.0.1 (DNS rebinding) gets through.
+fn is_us(host: &str, port: &str) -> bool {
+    ["127.0.0.1", "localhost", "[::1]"].iter().any(|h| host.strip_prefix(h).is_some_and(|r| r.strip_prefix(':').unwrap_or("80") == port))
+}
+
+/// May this request talk to the brain? Only our own page and local programs may; a website open
+/// in the user's browser may not, neither to read nor to write.
+fn allowed(host: Option<&str>, origin: Option<&str>, fetch_site: Option<&str>, port: &str) -> bool {
+    host.is_some_and(|h| is_us(h, port))
+        && origin.is_none_or(|o| o.strip_prefix("http://").is_some_and(|h| is_us(h, port)))
+        && !matches!(fetch_site, Some("cross-site" | "same-site"))
 }
 
 type SyncResult = (String, Result<sources::Stats, String>);
@@ -247,13 +263,15 @@ fn serve_loop(b: Brain, server: Server, url: String) {
         let (path, q) = query(req.url());
         let method = req.method().clone();
         let mut body = String::new();
+        let head = |k: &'static str| req.headers().iter().find(|h| h.field.equiv(k)).map(|h| h.value.as_str().to_string());
+        // opening the app's page from a link elsewhere is fine, its data is not
+        let site = head("Sec-Fetch-Site").filter(|_| path != "/");
+        let port = app.url.rsplit(':').next().unwrap_or("").to_string();
+        if !allowed(head("Host").as_deref(), head("Origin").as_deref(), site.as_deref(), &port) {
+            let _ = req.respond(Response::from_string("forbidden").with_status_code(403));
+            continue;
+        }
         if method == Method::Post {
-            // only accept same-origin writes (basic CSRF guard)
-            let origin = req.headers().iter().find(|h| h.field.equiv("Origin")).map(|h| h.value.as_str().to_string());
-            if origin.is_some_and(|o| !o.starts_with("http://127.0.0.1") && !o.starts_with("http://localhost")) {
-                let _ = req.respond(Response::from_string("forbidden").with_status_code(403));
-                continue;
-            }
             let _ = req.as_reader().take(8 << 20).read_to_string(&mut body);
         }
         if path == "/api/pick" {
@@ -323,7 +341,9 @@ fn route(a: &mut App, method: &Method, path: &str, q: &HashMap<String, String>, 
     let v: Value = if body.is_empty() { json!({}) } else { serde_json::from_str(body).unwrap_or(json!({})) };
     let vs = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     match (method, path) {
-        (Method::Get, "/") => asset(INDEX, "text/html; charset=utf-8"),
+        // notes may hold text from anywhere: the page runs only its own scripts and loads nothing from outside
+        (Method::Get, "/") => asset(INDEX, "text/html; charset=utf-8")
+            .with_header(hdr("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")),
         (Method::Get, "/app.css") => asset(CSS, "text/css; charset=utf-8"),
         (Method::Get, "/app.js") => asset(JS, "text/javascript; charset=utf-8"),
         (Method::Get, "/bird.js") => asset(BIRD, "text/javascript; charset=utf-8"),
@@ -336,14 +356,15 @@ fn route(a: &mut App, method: &Method, path: &str, q: &HashMap<String, String>, 
         }
         (Method::Get, "/api/search") => {
             let t0 = Instant::now();
-            let hits = a.b.search(qs("q"), qn("k", 30));
+            let (hits, fixed) = a.b.find(qs("q"), qn("k", 30));
             let us = t0.elapsed().as_micros();
             let b = &a.b;
+            let q = fixed.as_deref().unwrap_or(qs("q"));
             let items: Vec<Value> = hits
                 .iter()
-                .map(|&(i, _)| json!({"id": b.notes[i].id, "t": b.notes[i].title, "r": b.notes[i].rel, "s": b.notes[i].src, "snip": b.snippet(i, qs("q"), 120)}))
+                .map(|&(i, _)| json!({"id": b.notes[i].id, "t": b.notes[i].title, "r": b.notes[i].rel, "s": b.notes[i].src, "snip": b.snippet(i, q, 120)}))
                 .collect();
-            jres(json!({"hits": items, "us": us}))
+            jres(json!({"hits": items, "us": us, "fixed": fixed}))
         }
         (Method::Get, "/api/note") => match a.b.resolve(qs("id")) {
             Some(i) => jres(note_json(a, i)),
@@ -355,12 +376,25 @@ fn route(a: &mut App, method: &Method, path: &str, q: &HashMap<String, String>, 
         }
         (Method::Post, "/api/note") => {
             let idx = a.b.by_id.get(&vs("id")).copied();
+            // the editor sends the text it started from: if the file changed since (an AI, another
+            // editor), say so instead of overwriting it
+            if let (Some(i), Some(base)) = (idx, v.get("base").and_then(Value::as_str)) {
+                let now = a.b.raw(i);
+                if now != base && now != vs("raw") {
+                    if v.get("force").and_then(Value::as_bool) != Some(true) {
+                        return err(409, "This memory changed while you were editing.");
+                    }
+                    if let Err(e) = crate::health::backup_note(&a.b.root, &a.b.notes[i].rel) {
+                        return err(500, &format!("Could not back up the other version: {e}"));
+                    }
+                }
+            }
             match a.b.save(idx, &vs("title"), &vs("raw")) {
                 Ok(id) => {
                     if idx.is_none() {
                         activity::log(&a.b.root, "you", "create", &vs("title"), std::slice::from_ref(&id), 0);
                     }
-                    jres(json!({"id": id, "version": a.b.version}))
+                    jres(json!({"id": id, "version": a.b.version, "rel": a.b.notes[a.b.by_id[&id]].rel, "raw": a.b.raw(a.b.by_id[&id])}))
                 }
                 Err(e) => err(400, &e),
             }
@@ -601,11 +635,21 @@ fn route(a: &mut App, method: &Method, path: &str, q: &HashMap<String, String>, 
             }
         }
         (Method::Post, "/api/open") => {
+            // a web link from a note, in the default browser
+            let url = vs("url");
+            if !url.is_empty() {
+                if !(url.starts_with("https://") || url.starts_with("http://")) || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+                    return err(400, "Only web links can be opened.");
+                }
+                open_path(&url, false);
+                return jres(json!({"ok": true}));
+            }
             // open a file (or a linked file's original) in its default app
-            let p = vs("path");
-            let known = a.cfg.sources.iter().any(|s| p.starts_with(&s.path)) || p.starts_with(&*a.b.root.to_string_lossy());
-            if known && std::path::Path::new(&p).exists() {
-                open_path(&p, false);
+            let p = std::fs::canonicalize(vs("path")).unwrap_or_default();
+            let within = |d: &std::path::Path| std::fs::canonicalize(d).is_ok_and(|d| p.starts_with(d));
+            let known = a.cfg.sources.iter().any(|s| within(std::path::Path::new(&s.path))) || within(&a.b.root);
+            if known && p.exists() {
+                open_path(&p.to_string_lossy(), false);
                 jres(json!({"ok": true}))
             } else {
                 err(404, "The original file was not found.")
@@ -620,8 +664,8 @@ fn route(a: &mut App, method: &Method, path: &str, q: &HashMap<String, String>, 
                     o.entry(k.clone()).or_insert(json!(val));
                 }
             }
-            if matches!(tool, "write" | "fact" | "handoff") && *method != Method::Post {
-                return err(405, "use POST for /a/write, /a/fact and /a/handoff");
+            if matches!(tool, "write" | "fact" | "handoff" | "heal_apply") && *method != Method::Post {
+                return err(405, "use POST for /a/write, /a/fact, /a/handoff and /a/heal_apply");
             }
             match agent::dispatch(&mut a.b, who, tool, &args, a.cfg.budget) {
                 Ok(t) => tres(t),
@@ -654,11 +698,36 @@ pub fn open_path(p: &str, reveal: bool) {
     #[cfg(target_os = "macos")]
     let r = if reveal { std::process::Command::new("open").args(["-R", p]).spawn() } else { std::process::Command::new("open").arg(p).spawn() };
     #[cfg(target_os = "windows")]
-    let r = if reveal { std::process::Command::new("explorer").arg(format!("/select,{p}")).spawn() } else { std::process::Command::new("cmd").args(["/C", "start", "", p]).spawn() };
+    let r = if reveal { std::process::Command::new("explorer").arg(format!("/select,{p}")).spawn() } else { std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", p]).spawn() };
     #[cfg(all(unix, not(target_os = "macos")))]
     let r = {
         let _ = reveal;
         std::process::Command::new("xdg-open").arg(p).spawn()
     };
     let _ = r;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn broken_escapes_never_panic() {
+        assert_eq!(decode("%C3%A4+b"), "ä b");
+        assert_eq!(decode("100%ä %zz %4"), "100%ä %zz %4");
+        assert_eq!(decode("%"), "%");
+    }
+
+    #[test]
+    fn only_this_computer_may_ask() {
+        let ok = |h, o, s| allowed(h, o, s, "7777");
+        assert!(ok(Some("127.0.0.1:7777"), None, None)); // curl, an agent
+        assert!(ok(Some("localhost:7777"), Some("http://localhost:7777"), Some("same-origin")));
+        assert!(!ok(Some("evil.com:7777"), None, None)); // DNS rebinding
+        assert!(!ok(Some("127.0.0.1:7777"), Some("http://localhost.evil.com"), None));
+        assert!(!ok(Some("127.0.0.1:7777"), Some("http://localhost:3000"), None));
+        assert!(!ok(Some("127.0.0.1:7777"), Some("null"), None));
+        assert!(!ok(Some("127.0.0.1:7777"), None, Some("cross-site"))); // <img src=…>
+        assert!(!ok(None, None, None));
+    }
 }

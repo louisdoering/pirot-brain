@@ -49,7 +49,7 @@ fn load(b: &Brain, k: &str) -> Option<Pack> {
 
 fn store(b: &Brain, k: &str, p: &Pack) {
     let _ = fs::create_dir_all(dir(b));
-    let _ = fs::write(dir(b).join(format!("{k}.json")), serde_json::to_string_pretty(p).unwrap());
+    let _ = crate::text::write_atomic(&dir(b).join(format!("{k}.json")), serde_json::to_string_pretty(p).unwrap());
 }
 
 pub fn all(b: &Brain) -> Vec<(String, Pack)> {

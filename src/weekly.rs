@@ -135,7 +135,7 @@ pub fn write(b: &mut Brain, previous: bool) -> Result<(String, bool), String> {
     if p.exists() {
         return Ok((w.title, false));
     }
-    fs::write(&p, text).map_err(|e| e.to_string())?;
+    crate::text::write_atomic(&p, text).map_err(|e| e.to_string())?;
     b.reload(true);
     crate::activity::log(&b.root, "pirot", "review", &w.title, &[], 0);
     Ok((w.title, true))

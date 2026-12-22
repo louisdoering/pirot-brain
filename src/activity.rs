@@ -54,10 +54,10 @@ pub fn log(vault: &Path, who: &str, op: &str, q: &str, ids: &[String], tokens: u
     }
     // keep the log small: when it grows past 2 MB, keep the newest half
     if fs::metadata(&p).map(|m| m.len() > MAX_BYTES).unwrap_or(false) {
-        if let Ok(s) = fs::read_to_string(&p) {
-            let cut = s.len() / 2;
-            let start = s[cut..].find('\n').map(|i| cut + i + 1).unwrap_or(s.len());
-            let _ = fs::write(&p, &s[start..]);
+        if let Ok(s) = fs::read(&p) {
+            let cut = s.len() / 2; // bytes: the middle may be inside a letter like "ä"
+            let start = s[cut..].iter().position(|&c| c == b'\n').map_or(s.len(), |i| cut + i + 1);
+            let _ = crate::text::write_atomic(&p, &s[start..]);
         }
     }
     let q: String = q.chars().take(160).collect();
@@ -77,9 +77,10 @@ pub fn read(vault: &Path, offset: Option<u64>, tail: usize) -> (Vec<Value>, u64)
         Some(o) if o <= len => o,
         _ => len.saturating_sub(256 * 1024), // fresh read or the log was rotated
     };
-    let mut s = String::new();
+    let mut raw = vec![];
     let _ = f.seek(SeekFrom::Start(start));
-    let _ = f.read_to_string(&mut s);
+    let _ = f.read_to_end(&mut raw);
+    let s = String::from_utf8_lossy(&raw);
     let mut lines: Vec<&str> = s.lines().collect();
     if offset.is_none() || offset.is_some_and(|o| o > len) {
         if start > 0 && !lines.is_empty() {
@@ -90,4 +91,25 @@ pub fn read(vault: &Path, offset: Option<u64>, tail: usize) -> (Vec<Value>, u64)
     }
     let ev = lines.iter().filter_map(|l| serde_json::from_str::<Value>(l).ok()).collect();
     (ev, len)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn umlauts_survive_a_full_log() {
+        let dir = std::env::temp_dir().join(format!("pirot-act-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".pirot")).unwrap();
+        // every alignment of a two-byte letter at the cut and at the tail
+        for pad in 0..3 {
+            let line = format!("{}{}\n", "x".repeat(pad), "ä".repeat(5000));
+            fs::write(path(&dir), line.repeat(230)).unwrap();
+            log(&dir, "you", "create", "Größe", &[], 0);
+            let (ev, _) = read(&dir, None, 5);
+            assert_eq!(ev.last().unwrap()["q"], "Größe");
+            assert!(fs::metadata(path(&dir)).unwrap().len() < MAX_BYTES);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

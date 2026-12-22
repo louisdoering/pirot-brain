@@ -12,7 +12,7 @@
     const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
     const r = await fetch(url, opt);
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error || r.statusText);
+    if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), { status: r.status });
     return j;
   }
 
@@ -94,13 +94,13 @@
     tw: PX.icon("tw"), cmd: PX.icon("cmd"), plus: PX.icon("plus"),
   };
   const P = Object.fromEntries(["type", "by", "time", "tags", "size", "links", "sum"].map(k => [k, PX.icon(k)]));
-  $$("[data-px]").forEach(el => { el.outerHTML = PX.icon(el.dataset.px, el.dataset.px === "drop" ? "big" : "ic", el.dataset.px === "drop" ? 4 : 2); });
+  $$("[data-px]").forEach(el => { el.outerHTML = PX.icon(el.dataset.px, el.dataset.px === "drop" ? "big" : "ic", el.dataset.px === "drop" ? 36 : 16); });
 
   /* ------------------------------------------------------------ settings + theme */
   const mq = matchMedia("(prefers-color-scheme: dark)");
   function applyCfg() {
     const root = document.documentElement;
-    const theme = cfg.theme === "system" ? (mq.matches ? "dark" : "light") : (cfg.theme || "dark");
+    const theme = cfg.theme === "system" ? (mq.matches ? "dark" : "light") : (cfg.theme || "light");
     root.dataset.theme = theme;
     root.dataset.font = cfg.font || "sans";
     root.dataset.motion = cfg.motion === false ? "off" : "on";
@@ -129,7 +129,7 @@
   let W = 0, H = 0, dpr = 1;
   const cam = { x: 0, y: 0, k: 1 };
   let N = [], L = [], alpha = 0, hover = null, graphDirty = true, raf = 0, pulses = [], intro = 0;
-  let colors = {}, autoFit = false;
+  let colors = {}, autoFit = false, mine = false; // mine: the user moved the camera, so leave it alone
   function readColors() {
     const cs = getComputedStyle(document.documentElement);
     const v = k => cs.getPropertyValue(k).trim();
@@ -142,7 +142,7 @@
       edge: light ? "rgba(53,75,96,.18)" : "rgba(184,208,222,.14)",
       tree: light ? "rgba(53,75,96,.08)" : "rgba(184,208,222,.06)",
       hiEdge: light ? "rgba(16,24,32,.55)" : "rgba(240,245,247,.55)",
-      label: v("--soft"), labelHi: v("--hi"), muted: v("--muted"), bg: v("--bg"),
+      label: v("--soft"), labelHi: v("--hi"), muted: v("--muted"), bg: v("--bg"), sheet: v("--sheet"),
       pulse: light ? "#354B60" : "#F0F5F7",
     };
     renderLegend();
@@ -199,7 +199,7 @@
     const light = document.documentElement.dataset.theme === "light";
     const chips = groups.map((g, i) => `<button data-g="${i}" title="Show ${esc(g.name)} (${g.nodes.length})"><i style="background:${hue(g.hi)}"></i>${esc(g.name.length > 22 ? g.name.slice(0, 21) + "…" : g.name)}</button>`).join("");
     $("#legend").innerHTML = chips +
-      `<span class="lg-key"><i style="background:${colors.mem};box-shadow:0 0 0 2px ${light ? "rgba(16,24,32,.15)" : "rgba(240,245,247,.22)"}"></i>Halo: written by AI</span>` +
+      `<span class="lg-key"><i style="background:${colors.mem};box-shadow:0 0 0 3px ${light ? "rgba(53,75,96,.18)" : "rgba(184,208,222,.24)"}"></i>Written by AI</span>` +
       `<span class="lg-key"><i class="ring"></i>Folder</span>` +
       (G.rels?.length ? `<button class="lg-rel${showRels ? " on" : ""}" data-rels title="Show typed relations as arrows (depends on, part of, replaces …)"><i class="arrow"></i>Relations ${G.rels.length}</button>` : "");
   }
@@ -238,15 +238,26 @@
     dpr = window.devicePixelRatio || 1;
     W = r.width; H = r.height;
     cv.width = Math.max(1, W * dpr); cv.height = Math.max(1, H * dpr);
+    if (!mine && W && N.length) fit(null, true); // the window opens small and grows: keep everything in view
     graphDirty = true; kick();
   }
   new ResizeObserver(resize).observe(cv);
 
+  /* the layout is remembered, so the graph is there at once and every note keeps its place */
+  let placesT = 0;
+  const placesKey = () => "places:" + (G.stats?.root || "");
+  function keepPlaces() {
+    if (placesT || N.length > 6000) return;
+    placesT = setTimeout(() => { placesT = 0; store.set(placesKey(), Object.fromEntries(N.map(n => [n.id, [Math.round(n.x), Math.round(n.y)]]))); }, 1500);
+  }
   function buildGraph(data) {
-    const old = new Map(N.map(n => [n.id, n]));
+    const first = !N.length, saved = first ? store.get(placesKey(), {}) : {};
+    const old = first ? new Map(Object.entries(saved).map(([id, [x, y]]) => [id, { x, y }])) : new Map(N.map(n => [n.id, n]));
+    const spread = 14 * Math.sqrt(data.nodes.length + 1);
+    let placed = 0;
     const showSrc = cfg.graph_sources !== false;
     const nodes = [], links = [], fmap = new Map();
-    const center = () => { const a = Math.random() * 6.283, r = 20 + Math.random() * 60; return [Math.cos(a) * r, Math.sin(a) * r]; };
+    const center = () => { const i = ++placed, a = i * 2.39996, r = Math.min(spread, 40 + 26 * Math.sqrt(i)); return [Math.cos(a) * r, Math.sin(a) * r]; };
     const folder = path => {
       if (!path) return null;
       if (fmap.has(path)) return fmap.get(path);
@@ -275,37 +286,50 @@
       if (A && B) links.push({ a: A, b: B });
     }
     for (const f of fmap.values()) f.rad = 2.6 + Math.min(5, Math.sqrt(f.d) * .7);
+    const small = Math.min(1, Math.max(.5, Math.pow(1200 / data.nodes.length, .3)));
+    for (const n of byId.values()) n.rad *= small;
     N = nodes; L = links;
-    const fresh = !old.size;
-    alpha = fresh ? 1 : Math.max(alpha, .35);
-    if (fresh) { intro = performance.now(); autoFit = true; setTimeout(fit, 700); }
+    G.byIdNode = byId;
+    const known = nodes.filter(n => old.has(n.id)).length;
+    alpha = !known ? 1 : first ? (known === nodes.length ? .02 : .3) : known === nodes.length && old.size === nodes.length ? Math.max(alpha, .06) : Math.max(alpha, .3);
+    if (first && nodes.length) {
+      // settle most of the way before the first picture instead of showing a knot that unfolds
+      const t0 = performance.now();
+      while (alpha > .12 && performance.now() - t0 < 140) step();
+      intro = performance.now(); autoFit = alpha > .06;
+      fit(null, true);
+    }
     graphDirty = true; kick();
   }
 
+  const head = new Int32Array(1 << 14);
+  let next = new Int32Array(0), gx = next, gy = next;
   function step() {
     const n = N.length;
     if (!n) return;
-    // repulsion via a uniform grid: O(n) instead of O(n²)
-    const cell = 90, grid = new Map();
-    for (const p of N) {
-      const k = ((p.x / cell) | 0) * 73856093 ^ ((p.y / cell) | 0) * 19349663;
-      let b = grid.get(k); if (!b) grid.set(k, b = []); b.push(p);
-    }
-    const rep = 900 * alpha;
-    for (const p of N) {
-      const gx = (p.x / cell) | 0, gy = (p.y / cell) | 0;
+    // repulsion via a uniform grid in flat arrays: O(n), every pair is looked at once
+    const cell = 90, mask = head.length - 1;
+    if (next.length < n) { next = new Int32Array(n); gx = new Int32Array(n); gy = new Int32Array(n); }
+    head.fill(-1);
+    const rep = 450 * alpha;
+    for (let i = 0; i < n; i++) {
+      const p = N[i], cx = Math.floor(p.x / cell), cy = Math.floor(p.y / cell);
+      gx[i] = cx; gy[i] = cy;
       for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
-        const b = grid.get((gx + dx) * 73856093 ^ (gy + dy) * 19349663);
-        if (!b) continue;
-        for (const q of b) {
-          if (q === p) continue;
+        const X = cx + dx, Y = cy + dy;
+        for (let j = head[(Math.imul(X, 73856093) ^ Math.imul(Y, 19349663)) & mask]; j >= 0; j = next[j]) {
+          if (gx[j] !== X || gy[j] !== Y) continue;
+          const q = N[j];
           let x = p.x - q.x, y = p.y - q.y, d2 = x * x + y * y;
           if (d2 > cell * cell) continue;
           if (d2 < .01) { x = Math.random() - .5; y = Math.random() - .5; d2 = .25; }
           const f = rep / d2;
-          p.vx += x * f * .5; p.vy += y * f * .5;
+          x *= f; y *= f;
+          p.vx += x; p.vy += y; q.vx -= x; q.vy -= y;
         }
       }
+      const h = (Math.imul(cx, 73856093) ^ Math.imul(cy, 19349663)) & mask;
+      next[i] = head[h]; head[h] = i;
     }
     for (const l of L) {
       const a = l.a, b = l.b, x = b.x - a.x, y = b.y - a.y, d = Math.sqrt(x * x + y * y) || 1;
@@ -313,7 +337,7 @@
       const f = (d - len) / d * s;
       a.vx += x * f; a.vy += y * f; b.vx -= x * f; b.vy -= y * f;
     }
-    const g = .012 * alpha;
+    const g = .012 * alpha * Math.min(1, Math.sqrt(600 / n));
     for (const p of N) {
       p.vx -= p.x * g; p.vy -= p.y * g;
       if (p.fixed) { p.vx = p.vy = 0; continue; }
@@ -323,17 +347,19 @@
       p.x += p.vx; p.y += p.vy;
     }
     alpha *= .982;
-    if (autoFit && alpha < .06) { autoFit = false; fit(); }
+    if (alpha < .06 && alpha > .015) keepPlaces();
+    if (autoFit && alpha < .06) { autoFit = false; if (!mine) fit(); }
   }
 
+  let steps = 0;
   function kick() { if (!raf) raf = requestAnimationFrame(frame); }
   function frame(t) {
     raf = 0;
     if (view !== "graph" && !pulses.length) return;
     const moving = alpha > .015;
-    if (moving) { step(); if (N.length < 4000) step(); }
-    if (moving || graphDirty || pulses.length || camAnim || t - intro < 1500) { draw(t); graphDirty = false; }
-    if (alpha > .015 || pulses.length || camAnim || t - intro < 1500) kick();
+    if (moving) { const t0 = performance.now(); do step(); while (performance.now() - t0 < 5 && alpha > .015 && ++steps % 3); }
+    if (moving || graphDirty || pulses.length || camAnim || t - intro < 800) { draw(t); graphDirty = false; }
+    if (alpha > .015 || pulses.length || camAnim || t - intro < 800) kick();
   }
 
   // the dotted paper under the graph moves and scales with the camera
@@ -350,33 +376,47 @@
   const toScreen = (x, y) => [(x - cam.x) * cam.k + W / 2, (y - cam.y) * cam.k + H / 2];
   const toWorld = (x, y) => [(x - W / 2) / cam.k + cam.x, (y - H / 2) / cam.k + cam.y];
 
+  // round dots drawn once per colour and size, then copied: thousands of nodes cost almost nothing
+  const stamps = new Map();
+  function stamp(style, q) {
+    const key = style + q + "@" + dpr; let c = stamps.get(key);
+    if (!c) {
+      if (stamps.size > 600) stamps.clear();
+      c = document.createElement("canvas"); c.width = c.height = Math.ceil((q + 2) * dpr);
+      const x = c.getContext("2d"); x.fillStyle = style; x.beginPath(); x.arc(c.width / 2, c.width / 2, q / 2 * dpr, 0, 6.2832); x.fill();
+      stamps.set(key, c);
+    }
+    return c;
+  }
   function draw(t) {
     if (camAnim) stepCam(t);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
     paper();
     if (!N.length) return;
-    const fade = cfg.motion === false ? 1 : Math.min(1, (t - intro) / 700);
+    const fade = cfg.motion === false ? 1 : Math.max(0, Math.min(1, (t - intro) / 250));
     ctx.globalAlpha = fade;
     ctx.translate(W / 2, H / 2); ctx.scale(cam.k, cam.k); ctx.translate(-cam.x, -cam.y);
     const focus = hover || (cur && G.byIdNode?.get(cur.id)) || null;
     const nb = new Set();
     if (focus) { nb.add(focus); for (const l of L) { if (l.a === focus) nb.add(l.b); else if (l.b === focus) nb.add(l.a); } }
     const lw = 1 / cam.k;
+    const vx0 = cam.x - W / 2 / cam.k, vx1 = cam.x + W / 2 / cam.k, vy0 = cam.y - H / 2 / cam.k, vy1 = cam.y + H / 2 / cam.k;
+    const seen = l => { const a = l.a, b = l.b; return !((a.x < vx0 && b.x < vx0) || (a.x > vx1 && b.x > vx1) || (a.y < vy0 && b.y < vy0) || (a.y > vy1 && b.y > vy1)); };
     // edges
     ctx.lineWidth = lw;
     ctx.strokeStyle = colors.tree; ctx.beginPath();
-    for (const l of L) if (l.tree) { ctx.moveTo(l.a.x, l.a.y); ctx.lineTo(l.b.x, l.b.y); }
+    for (const l of L) if (l.tree && seen(l)) { ctx.moveTo(l.a.x, l.a.y); ctx.lineTo(l.b.x, l.b.y); }
     ctx.stroke();
     ctx.strokeStyle = colors.edge; ctx.beginPath();
     const tinted = new Map();
     for (const l of L) {
-      if (l.tree || (focus && (l.a === focus || l.b === focus))) continue;
+      if (l.tree || (focus && (l.a === focus || l.b === focus)) || !seen(l)) continue;
       if (l.a.hi != null && l.a.hi === l.b.hi) { let b = tinted.get(l.a.hi); if (!b) tinted.set(l.a.hi, b = []); b.push(l); continue; }
       ctx.moveTo(l.a.x, l.a.y); ctx.lineTo(l.b.x, l.b.y);
     }
     ctx.stroke();
-    ctx.globalAlpha = fade * (focus ? .25 : .42);
+    ctx.globalAlpha = fade * (focus ? .25 : .42) * Math.max(.3, Math.min(1, 4000 / L.length));
     for (const [hi, ls] of tinted) {
       ctx.strokeStyle = hue(hi); ctx.beginPath();
       for (const l of ls) { ctx.moveTo(l.a.x, l.a.y); ctx.lineTo(l.b.x, l.b.y); }
@@ -390,7 +430,7 @@
     }
     // typed relations: arrows with their kind, always for the focused note, all when switched on
     if (G.rels?.length && G.byIdNode) {
-      ctx.font = `${11 / cam.k}px ${getComputedStyle(document.body).fontFamily}`;
+      ctx.font = `${11 / cam.k}px -apple-system, BlinkMacSystemFont, system-ui, sans-serif`;
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
       for (const [f, to, kind] of G.rels) {
         const a = G.byIdNode.get(f), b = G.byIdNode.get(to);
@@ -411,63 +451,49 @@
       }
       ctx.globalAlpha = fade;
     }
-    // nodes: drawn in screen space on a 2px grid, so every dot is a pixel disc
+    // nodes, one path per colour and strength, so thousands of them stay smooth
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const U = 2, k = cam.k, dim = focus ? .28 : 1, motion = cfg.motion !== false;
-    const snap = v => Math.round(v / U) * U;
-    const spans = (cx, cy, r) => { for (const [dy, x0, w] of PX.disc(r)) ctx.fillRect(cx + x0 * U, cy + dy * U, w * U, U); };
-    const cells = (cx, cy, r, skip) => { for (const [x, y] of PX.ring(r)) if (!skip || ((x + y) & 1) === 0) ctx.fillRect(cx + x * U, cy + y * U, U, U); };
-    const since = t - intro;
+    const k = cam.k, motion = cfg.motion !== false, since = t - intro;
+    const popping = motion && since < 700;
+    const fills = new Map(), halos = new Map(), rings = new Map(), many = N.length > 800;
+    const put = (m, style, a, x, y, r) => {
+      if (many && m !== rings) { const q = Math.max(1, Math.round(r * 2)), im = stamp(style, q), w = im.width / dpr; ctx.globalAlpha = fade * a; ctx.drawImage(im, x - w / 2, y - w / 2, w, w); return; }
+      const key = style + "|" + a.toFixed(2); let b = m.get(key); if (!b) m.set(key, b = { style, a, p: new Path2D() }); b.p.moveTo(x + r, y); b.p.arc(x, y, r, 0, 6.2832); };
     for (let i = 0; i < N.length; i++) {
-      const p = N[i];
-      const [x, y] = toScreen(p.x, p.y);
+      const p = N[i], x = (p.x - cam.x) * k + W / 2, y = (p.y - cam.y) * k + H / 2;
       if (x < -40 || x > W + 40 || y < -40 || y > H + 40) continue;
-      // intro: nodes pop in one after another, overshooting by one pixel step
-      let grow = 1;
-      if (motion && since < 1400) {
-        const a = (since - (i % 60) * 12) / 220;
+      let r = Math.max(1.3, p.rad * k);
+      if (popping) {
+        const a = Math.min(1, (since - (i % 40) * 6) / 320);
         if (a <= 0) continue;
-        grow = a < .5 ? .5 : a < 1 ? 1.35 : 1;
+        r *= 1 - Math.pow(1 - a, 3);
       }
-      const cx = snap(x), cy = snap(y), r = Math.max(1, Math.round(p.rad * k * grow / U));
-      ctx.globalAlpha = fade * (focus && !nb.has(p) ? dim : 1) * (gmode && !p.folder && !gmatch(p) ? .12 : 1);
-      if (p.folder) { ctx.fillStyle = colors.folder; cells(cx, cy, r); }
-      else {
-        const h = hue(p.hi);
-        ctx.fillStyle = h || (p.s ? colors.src : p.by ? colors.ai : colors.mem);
-        if (h && p.s) ctx.globalAlpha *= .5;
-        spans(cx, cy, r);
-        if (p.by && !p.s) { ctx.globalAlpha *= .35; cells(cx, cy, r + 2, true); }
-      }
+      let a = (focus && !nb.has(p) ? .28 : 1) * (gmode && !p.folder && !gmatch(p) ? .12 : 1);
+      if (p.folder) { put(rings, colors.folder, a, x, y, r); continue; }
+      const h = hue(p.hi), c = h || (p.s ? colors.src : p.by ? colors.ai : colors.mem);
+      if (h && p.s) a *= .55;
+      put(fills, c, a, x, y, r);
+      if (p.by && !p.s && r > 2) put(halos, c, a * .2, x, y, r + Math.min(5, 2 + r * .4));
     }
+    const paint = (m, how) => { for (const b of m.values()) { ctx.globalAlpha = fade * b.a; if (how) { ctx.strokeStyle = b.style; ctx.lineWidth = 1.5; ctx.stroke(b.p); } else { ctx.fillStyle = b.style; ctx.fill(b.p); } } };
+    paint(halos); paint(fills); paint(rings, true);
     ctx.globalAlpha = fade;
-    // selection: game-style corner brackets that breathe by one pixel
     const sel = cur && G.byIdNode?.get(cur.id);
     if (sel) {
       const [x, y] = toScreen(sel.x, sel.y);
-      const e = Math.max(3, Math.round(sel.rad * k / U)) * U + 6 + (motion && Math.floor(t / 500) % 2 ? U : 0);
-      const cx = snap(x), cy = snap(y), l = 6;
-      ctx.fillStyle = colors.labelHi;
-      for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-        const ox = cx + sx * e - (sx > 0 ? U : 0), oy = cy + sy * e - (sy > 0 ? U : 0);
-        ctx.fillRect(sx > 0 ? ox - l + U : ox, oy, l, U);
-        ctx.fillRect(ox, sy > 0 ? oy - l + U : oy, U, l);
-      }
+      ctx.strokeStyle = colors.labelHi; ctx.lineWidth = 1.75;
+      ctx.beginPath(); ctx.arc(x, y, sel.rad * k + 5, 0, 6.2832); ctx.stroke();
     }
-    // pulses: what the AI is touching right now. Rings grow in pixel steps and dither out.
+    // pulses: what the AI is touching right now
     const now = performance.now();
     pulses = pulses.filter(p => now - p.t0 < 1600);
     for (const p of pulses) {
-      const n = p.node, a = (now - p.t0) / 1600, e = 1 - Math.pow(1 - a, 3);
-      const [x, y] = toScreen(n.x, n.y), cx = snap(x), cy = snap(y);
-      const r0 = Math.max(1, Math.round(n.rad * k / U));
-      ctx.fillStyle = hue(n.hi) || colors.pulse;
-      ctx.globalAlpha = a < .5 ? 1 : a < .8 ? .7 : .4;
-      cells(cx, cy, r0 + 2 + Math.round(e * (p.write ? 16 : 10)), a > .45);
-      if (p.write) {
-        if (a > .12) { ctx.globalAlpha = a < .6 ? .5 : .25; cells(cx, cy, r0 + 1 + Math.round(e * 8), true); }
-        if (a < .3) { ctx.globalAlpha = .55; spans(cx, cy, r0 + 1); }
-      }
+      const n = p.node, a = (now - p.t0) / 1600; if (a < 0) continue;
+      const e = 1 - Math.pow(1 - a, 3), [x, y] = toScreen(n.x, n.y), r = n.rad * k;
+      ctx.strokeStyle = ctx.fillStyle = hue(n.hi) || colors.pulse;
+      ctx.globalAlpha = .22 * (1 - a); ctx.beginPath(); ctx.arc(x, y, r + 4 + e * (p.write ? 34 : 20), 0, 6.2832); ctx.fill();
+      ctx.globalAlpha = .9 * (1 - a); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, r + 3 + e * (p.write ? 34 : 20), 0, 6.2832); ctx.stroke();
+      if (p.write && a > .15) { const e2 = 1 - Math.pow(1 - (a - .15) / .85, 3); ctx.globalAlpha = .6 * (1 - a); ctx.beginPath(); ctx.arc(x, y, r + 3 + e2 * 18, 0, 6.2832); ctx.stroke(); }
     }
     ctx.globalAlpha = fade;
     // labels
@@ -476,8 +502,11 @@
     const fs = 11.5;
     ctx.font = `${fs}px -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif`;
     const hubs = topHubs;
-    const drawn = [];
-    for (const p of N) {
+    const drawn = new Map(), room = 34 + Math.round(W * H / 9000);
+    let count = 0;
+    ctx.lineJoin = "round"; ctx.lineWidth = 3.5; ctx.strokeStyle = colors.sheet;
+    for (const p of byDegree) {
+      if (count >= room && !nb.has(p) && p !== sel) continue;
       const k = cam.k;
       let show = cfg.labels || nb.has(p) || p === sel;
       if (!show) {
@@ -489,19 +518,22 @@
       if (sx < -80 || sx > W + 80 || sy < -20 || sy > H + 20) continue;
       const y = sy + p.rad * k + 4;
       // skip labels that would overlap one already drawn (cheap collision test)
-      if (!nb.has(p) && drawn.some(d => Math.abs(d[0] - sx) < 70 && Math.abs(d[1] - y) < 13)) continue;
-      drawn.push([sx, y]);
+      const gx = Math.floor(sx / 70), gy = Math.floor(y / 13);
+      let hit = false;
+      if (!nb.has(p)) for (let i = -1; i < 2 && !hit; i++) for (let j = -1; j < 2 && !hit; j++) { const d = drawn.get((gx + i) * 4096 + gy + j); hit = !!d && Math.abs(d[0] - sx) < 70 && Math.abs(d[1] - y) < 13; }
+      if (hit) continue;
+      drawn.set(gx * 4096 + gy, [sx, y]); count++;
       const txt = p.t.length > 34 ? p.t.slice(0, 32) + "…" : p.t;
       ctx.globalAlpha = fade * (focus && !nb.has(p) ? .3 : 1);
       ctx.fillStyle = p === focus || p === sel ? colors.labelHi : p.folder ? colors.muted : colors.label;
+      ctx.strokeText(txt, sx, y); // a thin edge in the paper colour keeps names readable over lines
       ctx.fillText(txt, sx, y);
     }
     ctx.globalAlpha = 1;
   }
-  // the selection brackets breathe; redraw twice a second instead of every frame
-  setInterval(() => { if (cur && view === "graph" && cfg.motion !== false && !document.hidden) { graphDirty = true; kick(); } }, 500);
-  let topHubs = new Set();
+  let topHubs = new Set(), byDegree = [];
   function computeHubs() {
+    byDegree = [...N].sort((a, b) => (b.folder ? 1e3 : b.d) - (a.folder ? 1e3 : a.d));
     const files = N.filter(n => !n.folder && n.d > 0).sort((a, b) => b.d - a.d);
     topHubs = new Set(files.slice(0, Math.max(6, Math.min(14, files.length >> 3))));
     if (N.filter(n => !n.folder).length <= 24) for (const n of N) topHubs.add(n);
@@ -520,19 +552,22 @@
     if (a >= 1) camAnim = null;
   }
   function visibleW() { return $("#doc").classList.contains("open") && !$("#doc").classList.contains("page") ? W - $("#doc").offsetWidth : W; }
-  function fit(only) {
+  function fit(only, now) {
+    mine = !!only?.length;
     const pts = only?.length ? only : N.length ? N : [{ x: 0, y: 0 }];
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const p of pts) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
     const vw = visibleW();
     const k = Math.min(only ? 1.8 : 2.2, Math.max(.08, Math.min((vw - 160) / (x1 - x0 + 1), (H - 160) / (y1 - y0 + 1))));
-    animCam((x0 + x1) / 2 + (W - vw) / 2 / k, (y0 + y1) / 2, k);
+    const x = (x0 + x1) / 2 + (W - vw) / 2 / k, y = (y0 + y1) / 2;
+    if (now) { camAnim = null; Object.assign(cam, { x, y, k }); graphDirty = true; kick(); } else animCam(x, y, k);
   }
   function centerOn(n) {
     if (!n) return;
     const vw = visibleW(), k = Math.max(cam.k, 1.1);
     const [sx, sy] = toScreen(n.x, n.y);
     if (sx > 60 && sx < vw - 60 && sy > 60 && sy < H - 60 && cam.k >= 1) return;
+    mine = true;
     animCam(n.x + (W - vw) / 2 / k, n.y, k);
   }
 
@@ -565,7 +600,7 @@
         drag.n.x = wx; drag.n.y = wy; drag.n.fixed = true;
         alpha = Math.max(alpha, .25);
       } else if (!drag.n) {
-        cam.x = drag.cx - dx / cam.k; cam.y = drag.cy - dy / cam.k;
+        mine = true; cam.x = drag.cx - dx / cam.k; cam.y = drag.cy - dy / cam.k;
       }
       graphDirty = true; kick();
       return;
@@ -587,7 +622,7 @@
   cv.addEventListener("dblclick", e => { if (!pick(e.offsetX, e.offsetY)) fit(); });
   cv.addEventListener("wheel", e => {
     e.preventDefault();
-    camAnim = null;
+    camAnim = null; mine = true;
     const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
     // pinch (ctrlKey) and mouse wheels zoom; two-finger trackpad scroll pans
     const trackpadPan = !e.ctrlKey && (Math.abs(e.deltaX) > 0 || (e.deltaMode === 0 && Math.abs(e.deltaY) < 40 && !Number.isInteger(e.deltaY)));
@@ -601,9 +636,9 @@
     }
     graphDirty = true; kick();
   }, { passive: false });
-  $("#zIn").onclick = () => animCam(cam.x, cam.y, Math.min(6, cam.k * 1.4));
-  $("#zOut").onclick = () => animCam(cam.x, cam.y, Math.max(.05, cam.k / 1.4));
-  $("#zFit").onclick = fit;
+  $("#zIn").onclick = () => { mine = true; animCam(cam.x, cam.y, Math.min(6, cam.k * 1.4)); };
+  $("#zOut").onclick = () => { mine = true; animCam(cam.x, cam.y, Math.max(.05, cam.k / 1.4)); };
+  $("#zFit").onclick = () => fit();
 
   async function loadGraph(force) {
     const g = await api("/api/graph");
@@ -611,7 +646,6 @@
     G.nodes = g.nodes; G.links = g.links; G.tags = g.tags; G.stats = g.stats; G.rels = g.rels || [];
     G.byId = new Map(g.nodes.map(n => [n.id, n]));
     buildGraph(g);
-    G.byIdNode = new Map(N.map(n => [n.id, n]));
     computeHubs();
     computeGroups();
     renderTree();
@@ -619,6 +653,12 @@
     if (health) loadHealth();
     $("#emptyGraph").hidden = g.nodes.length > 0;
     if (view === "activity") renderActivity();
+    // the open note changed or went away outside this window
+    if (cur && !editing && !saveBusy) {
+      const n = G.byId.get(cur.id);
+      if (!n) closeDoc();
+      else if (n.m !== cur.mtime) reopen();
+    }
     if (force) alpha = Math.max(alpha, .6);
   }
 
@@ -709,47 +749,66 @@
 
   /* ------------------------------------------------------------ markdown */
   let broken = new Set();
+  const unesc = s => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
   function inline(s) {
     const codes = [];
     s = s.replace(/`([^`]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
-    s = s.replace(/\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]+))?\]\]/g, (_, t, a) => `<a class="wl${broken.has(t.trim()) ? " broken" : ""}" data-t="${t.trim()}">${a || t}</a>`);
+    s = s.replace(/\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]+))?\]\]/g, (_, t, a) => `<a class="wl${broken.has(unesc(t.trim())) ? " broken" : ""}" data-t="${t.trim()}">${a || t}</a>`);
     s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" data-ext="1">$1</a>');
+    s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]+[^\s<).,;:!?])/g, '$1<a href="$2" data-ext="1">$2</a>');
     s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/(^|[^*\w])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>");
     s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
     s = s.replace(/(^|\s|\()#([\p{L}\p{N}_\-/]*\p{L}[\p{L}\p{N}_\-/]*)/gu, '$1<span class="tag">#$2</span>');
     return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[+i]}</code>`);
   }
-  function md(src) {
+  const REL_NAMES = { depends_on: "Depends on", part_of: "Part of", supersedes: "Replaces", superseded_by: "Replaced by", contradicts: "Contradicts", caused_by: "Caused by", fixes: "Fixes", example_of: "Example of", see_also: "See also" };
+  /** Markdown to HTML. `off`: line number of the first line in the file, makes checkboxes clickable. */
+  function md(src, off = null) {
     const Ls = src.replace(/\r/g, "").split("\n"), out = [];
-    let para = [], list = null;
-    const fp = () => { if (para.length) { out.push("<p>" + inline(esc(para.join(" "))) + "</p>"); para = []; } };
-    const cl = () => { if (list) { out.push(`</${list}>`); list = null; } };
+    let para = [];
+    const lists = []; // open lists, outermost first: { kind, ind }
+    const fp = () => { if (para.length) { out.push("<p>" + inline(esc(para.join("\n"))).replace(/ {2,}\n/g, "<br>") + "</p>"); para = []; } };
+    const pop = () => out.push(`</li></${lists.pop().kind}>`);
+    const cl = () => { while (lists.length) pop(); };
     for (let i = 0; i < Ls.length; i++) {
       const l = Ls[i]; let m;
       if (/^\s*```/.test(l)) {
-        fp(); cl(); const buf = [];
-        while (++i < Ls.length && !/^\s*```/.test(Ls[i])) buf.push(Ls[i]);
+        fp(); if (!/^\s/.test(l)) cl(); const buf = [], ind = l.match(/^\s*/)[0].length;
+        while (++i < Ls.length && !/^\s*```/.test(Ls[i])) buf.push(Ls[i].slice(Math.min(ind, Ls[i].match(/^\s*/)[0].length)));
         out.push("<pre><code>" + esc(buf.join("\n")) + "</code></pre>");
       } else if ((m = l.match(/^(#{1,6})\s+(.*)/))) { fp(); cl(); out.push(`<h${m[1].length}>${inline(esc(m[2]))}</h${m[1].length}>`); }
       else if (/^\s*\|.*\|\s*$/.test(l) && /^\s*\|?\s*:?-{2,}/.test(Ls[i + 1] || "")) {
         fp(); cl();
-        const cells = r => r.trim().replace(/^\||\|$/g, "").split("|").map(c => inline(esc(c.trim())));
+        const cells = r => r.trim().replace(/^\||\|$/g, "").replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "[[$1\u0001$2]]").split("|").map(c => inline(esc(c.trim().replace(/\u0001/g, "|"))));
         let h = "<table><thead><tr>" + cells(l).map(c => `<th>${c}</th>`).join("") + "</tr></thead><tbody>";
         i++;
         while (i + 1 < Ls.length && /^\s*\|.*\|\s*$/.test(Ls[i + 1])) h += "<tr>" + cells(Ls[++i]).map(c => `<td>${c}</td>`).join("") + "</tr>";
         out.push(h + "</tbody></table>");
       }
-      else if ((m = l.match(/^\s*([-*+]|\d+\.)\s+(.*)/))) {
-        fp(); const kind = /\d/.test(m[1]) ? "ol" : "ul";
-        if (list !== kind) { cl(); out.push(`<${kind}>`); list = kind; }
-        let t = m[2], box = "";
-        const c = t.match(/^\[( |x|X)\]\s+(.*)/);
-        if (c) { box = `<input type="checkbox" disabled${c[1] !== " " ? " checked" : ""}>`; t = c[2]; }
-        out.push("<li>" + box + inline(esc(t)) + "</li>");
-      } else if (/^>\s?/.test(l)) { fp(); cl(); out.push("<blockquote>" + inline(esc(l.replace(/^>\s?/, ""))) + "</blockquote>"); }
-      else if (/^\s*(---|\*\*\*)\s*$/.test(l)) { fp(); cl(); out.push("<hr>"); }
-      else if (!l.trim()) { fp(); cl(); }
-      else { cl(); para.push(l.trim()); }
+      else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { fp(); cl(); out.push("<hr>"); }
+      else if ((m = l.match(/^\s*(?:[-*]\s+)?([A-Za-z][\w -]{1,23})::\s*(\[\[.+)$/))) {
+        fp(); cl(); const k = m[1].trim().toLowerCase().replace(/[ -]/g, "_");
+        out.push(`<p class="rel"><span>${esc(REL_NAMES[k] || m[1].trim())}</span>${inline(esc(m[2]))}</p>`);
+      }
+      else if ((m = l.match(/^(\s*)([-*+]|(\d+)[.)])\s+(.*)/))) {
+        fp();
+        const ind = m[1].replace(/\t/g, "    ").length, kind = m[3] ? "ol" : "ul";
+        while (lists.length && ind < lists[lists.length - 1].ind) pop();
+        let top = lists[lists.length - 1];
+        if (top && ind < top.ind + 2 && top.kind !== kind) { pop(); top = lists[lists.length - 1]; }
+        if (!top || ind >= top.ind + 2) { lists.push({ kind, ind }); out.push(kind === "ol" && +m[3] !== 1 ? `<ol start="${+m[3]}">` : `<${kind}>`); }
+        else out.push("</li>");
+        const c = m[4].match(/^\[( |x|X)\]\s+(.*)/);
+        const box = c ? `<input type="checkbox"${off === null ? " disabled" : ` data-l="${off + i}"`}${c[1] !== " " ? " checked" : ""} aria-label="Done">` : "";
+        out.push(`<li${c ? ` class="task${c[1] !== " " ? " done" : ""}"` : ""}>${box}${inline(esc(c ? c[2] : m[4]))}`);
+      } else if (/^>\s?/.test(l)) {
+        fp(); cl(); const buf = [l];
+        while (i + 1 < Ls.length && /^>\s?/.test(Ls[i + 1])) buf.push(Ls[++i]);
+        out.push("<blockquote>" + md(buf.map(x => x.replace(/^>\s?/, "")).join("\n")) + "</blockquote>");
+      }
+      else if (!l.trim()) { fp(); if (!/^\s*([-*+]|\d+[.)])\s|^\s{2,}\S/.test(Ls[i + 1] || "")) cl(); }
+      else if (lists.length && /^\s{2,}/.test(l)) out.push(" " + inline(esc(l.trim())));
+      else { cl(); para.push(l.trimStart()); }
     }
     fp(); cl();
     return out.join("");
@@ -758,6 +817,7 @@
     const m = raw.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
     return m ? raw.slice(m[0].length) : raw;
   }
+  const lineCount = t => t.split("\n").length;
   function stripTitle(body, title) {
     const m = body.match(/^\s*#\s+(.+)\n?/);
     return m && m[1].trim() === title.trim() ? body.slice(m[0].length) : body;
@@ -766,7 +826,7 @@
   /* ------------------------------------------------------------ document */
   const doc = $("#doc");
   async function openDoc(id, { edit = false } = {}) {
-    if (editing) await saveNow();
+    if (editing) { await saveNow(); if (cur?.conflict) return toast("Choose which version to keep first."); }
     let note;
     try { note = await api("/api/note?id=" + encodeURIComponent(id)); }
     catch (e) { toast(e.message); return; }
@@ -785,6 +845,7 @@
     if (view === "graph" && !wide) setTimeout(() => centerOn(G.byIdNode?.get(note.id)), 60);
   }
   function closeDoc() {
+    if (editing && cur?.conflict) return toast("Choose which version to keep first."); // never drop unsaved text
     if (editing) saveNow();
     setEditing(false);
     doc.classList.remove("open");
@@ -835,7 +896,7 @@
     const body = $("#dBody");
     if (n.md) {
       const b = stripTitle(splitFront(n.raw), n.title);
-      body.innerHTML = b.trim() ? md(b) : `<p class="empty-doc">Empty. Press ⌘E to write.</p>`;
+      body.innerHTML = b.trim() ? md(b, n.src ? null : lineCount(n.raw) - lineCount(b)) : `<p class="empty-doc">Empty. Press ⌘E to write.</p>`;
     } else {
       const lines = n.raw.replace(/\r/g, "").split("\n");
       const cap = 5000;
@@ -856,6 +917,7 @@
 
   function setEditing(on) {
     editing = on;
+    $("#conflict").hidden = true;
     $("#dTitle").hidden = on;
     $("#dTitleIn").hidden = !on;
     $("#dBody").hidden = on;
@@ -872,31 +934,78 @@
   }
   function autoGrow() { const t = $("#dText"); t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; }
 
-  let saveT = 0, saving = null;
-  function queueSave() { $("#saved").textContent = "Editing"; clearTimeout(saveT); saveT = setTimeout(saveNow, 650); }
-  async function saveNow() {
+  /* Saving. The text is taken at the moment of the call and writes run one after another, so closing
+     or switching notes mid-save loses nothing. The server compares with the text we started from:
+     if an AI changed the note meanwhile, you choose which version stays. */
+  let saveT = 0, saveChain = Promise.resolve(), saveBusy = 0;
+  function queueSave() { $("#saved").textContent = "Editing"; clearTimeout(saveT); saveT = setTimeout(saveNow, 400); }
+  function saveNow(force = false) {
     clearTimeout(saveT);
-    if (!cur || cur.src) return;
-    const raw = $("#dText").value, title = $("#dTitleIn").value.trim() || stemOf(cur.rel);
-    if (raw === cur.raw && title === stemOf(cur.rel)) { $("#saved").textContent = "Saved"; return; }
-    if (saving) await saving;
-    $("#saved").textContent = "Saving…";
-    saving = api("/api/note", { id: cur.id, title, raw }).then(async r => {
-      const renamed = r.id !== cur.id;
-      cur.raw = raw;
-      if (renamed) {
-        const keep = { start: $("#dText").selectionStart };
-        const note = await api("/api/note?id=" + r.id);
-        cur = note;
-        $("#dText").selectionStart = $("#dText").selectionEnd = keep.start;
+    if (!cur || cur.src || !editing) return saveChain;
+    const note = cur, raw = $("#dText").value, title = $("#dTitleIn").value.trim() || stemOf(cur.rel);
+    saveBusy++;
+    saveChain = saveChain.then(() => writeNote(note, raw, title, force === true)).finally(() => saveBusy--);
+    return saveChain;
+  }
+  async function writeNote(note, raw, title, force) {
+    const label = t => { if (cur === note) $("#saved").textContent = t; };
+    if (raw === note.raw && title === stemOf(note.rel)) return label("Saved");
+    if (note.conflict && !force) return;
+    label("Saving…");
+    try {
+      const r = await api("/api/note", { id: note.id, title, raw, base: note.raw, force });
+      const renamed = r.id !== note.id;
+      Object.assign(note, { id: r.id, rel: r.rel, raw: r.raw, conflict: false });
+      // a rename also changes the heading in the text
+      const ta = $("#dText");
+      if (cur === note && editing && r.raw !== raw && ta.value === raw) {
+        const at = ta.selectionStart + r.raw.length - raw.length;
+        ta.value = r.raw; ta.setSelectionRange(at, at);
       }
-      $("#saved").textContent = "Saved";
-      if (renamed) { renderDoc(); markTree(); }
-    }).catch(e => { $("#saved").textContent = ""; toast(e.message); }).finally(() => { saving = null; });
-    await saving;
+      if (cur === note) { $("#conflict").hidden = true; if (renamed) markTree(); }
+      label("Saved");
+    } catch (e) {
+      label("Not saved");
+      if (e.status === 409 && cur === note && editing) { note.conflict = true; $("#conflict").hidden = false; return; }
+      toast(`Not saved: ${e.message}`, 12000, { label: "Copy my text", run: () => copy(raw, "Your text is on the clipboard") });
+    }
+  }
+  $("#conflict").addEventListener("click", async e => {
+    const b = e.target.closest("[data-k]"); if (!b || !cur) return;
+    if (b.dataset.k === "mine") { await saveNow(true); return toast("Kept your version. The other one is in .pirot/backups/notes", 5000); }
+    const mine = $("#dText").value, note = cur;
+    $("#conflict").hidden = true;
+    setEditing(false);
+    await copy(mine);
+    note.conflict = false;
+    await reopen();
+    toast("Showing the other version. Your text is on the clipboard.", 5000);
+  });
+  /** Load the open note again, keeping the reading position. */
+  async function reopen() {
+    const id = cur?.id; if (!id) return;
+    const note = await api("/api/note?id=" + encodeURIComponent(id)).catch(() => null);
+    if (!note || cur?.id !== id || editing) return;
+    const y = $("#docScroll").scrollTop;
+    cur = note; broken = new Set(note.broken);
+    renderDoc();
+    $("#docScroll").scrollTop = y;
+  }
+  /** A checkbox in the text: change just that line in the file. */
+  async function tick(box) {
+    const note = cur, ls = note.raw.split("\n"), i = +box.dataset.l;
+    if (!/\[[ xX]\]/.test(ls[i] || "")) return reopen();
+    ls[i] = ls[i].replace(/\[[ xX]\]/, box.checked ? "[x]" : "[ ]");
+    box.closest("li").classList.toggle("done", box.checked);
+    const raw = ls.join("\n"), base = note.raw;
+    note.raw = raw;
+    saveBusy++;
+    saveChain = saveChain.then(() => api("/api/note", { id: note.id, title: stemOf(note.rel), raw, base }))
+      .catch(e => { toast(e.status === 409 ? "This memory just changed. Showing the new version." : e.message); return cur === note && reopen(); })
+      .finally(() => saveBusy--);
   }
   $("#dText").addEventListener("input", () => { autoGrow(); queueSave(); });
-  $("#dTitleIn").addEventListener("input", queueSave);
+  $("#dTitleIn").addEventListener("change", () => saveNow()); // once, when the name is finished
   $("#dTitleIn").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); $("#dText").focus(); } });
   $("#dText").addEventListener("keydown", e => {
     if (e.key === "Tab") { e.preventDefault(); document.execCommand("insertText", false, "  "); }
@@ -905,11 +1014,12 @@
   async function toggleEdit() {
     if (!cur || cur.src) return;
     if (editing) {
+      const note = cur;
       await saveNow();
-      const note = await api("/api/note?id=" + cur.id).catch(() => null);
-      if (note) cur = note;
+      if (cur !== note || note.conflict) return;
       setEditing(false);
       renderDoc();
+      await reopen();
     } else {
       setEditing(true);
       renderDoc();
@@ -938,7 +1048,9 @@
     const wl = e.target.closest("a.wl");
     if (wl) { e.preventDefault(); return openByTitle(wl.dataset.t); }
     const ext = e.target.closest("a[data-ext]");
-    if (ext) { e.preventDefault(); return; }
+    if (ext) { e.preventDefault(); return void api("/api/open", { url: ext.getAttribute("href") }).catch(er => toast(er.message)); }
+    const box = e.target.closest("input[data-l]");
+    if (box) return tick(box);
     const chip = e.target.closest("[data-id]");
     if (chip && chip.closest(".refs, .props")) return openDoc(chip.dataset.id);
     const tag = e.target.closest("[data-tag]");
@@ -1032,7 +1144,7 @@
     if (v === "health") loadDash();
     if (health) $("#healNote").hidden = v === "health" || !health.issues.some(i => i.severity !== "info");
     if (v === "graph") { graphDirty = true; kick(); }
-    if (wide && doc.classList.contains("open")) closeDoc();
+    if ((wide || v !== "graph") && doc.classList.contains("open")) closeDoc();
     setCrumbs();
   }
   $$(".nav-i[data-view]").forEach(b => b.onclick = () => setView(b.dataset.view));
@@ -1043,13 +1155,35 @@
   }
 
   /* ------------------------------------------------------------ activity */
-  const READ_OPS = new Set(["context", "search", "read", "links", "overview"]);
+  const READ_OPS = new Set(["context", "ask", "search", "read", "links", "overview", "map", "open", "peek", "terms", "rel", "relations", "timeline", "lessons", "start"]);
   function evText(e) {
     const q = e.q ? `<span class="q">“${esc(e.q)}”</span>` : "";
     const who = e.who === "you" ? me() : e.who === "pirot" ? "Pirot" : esc(aiName(e.who));
     const verb = {
       context: `pulled context for ${q}`,
+      ask: `asked about ${q}`,
       search: `searched for ${q}`,
+      map: "looked at the map",
+      open: `opened ${q}`,
+      peek: `skimmed ${q}`,
+      terms: "looked up the glossary",
+      rel: q ? `followed the relations of ${q}` : "looked at the relations",
+      relations: q ? `followed the relations of ${q}` : "looked at the relations",
+      timeline: q ? `looked at the history of ${q}` : "looked at the timeline",
+      lessons: "read the lessons",
+      todo: q ? `worked on the open item ${q}` : "looked at the open items",
+      pack: `prepared an answer for ${q}`,
+      start: q ? `started work in ${q}` : "started work",
+      fact: `saved a project fact: ${q}`,
+      handoff: "left a handoff for the next AI",
+      health: "checked the brain's health",
+      heal: "repaired what was safe to repair",
+      heal_plan: "checked what could be repaired",
+      heal_apply: "repaired what was safe to repair",
+      review: `wrote the weekly review ${q}`,
+      maintain: `maintenance ${esc(e.q || "")}`,
+      snapshot: "took a snapshot",
+      rollback: `rolled back to ${q}`,
       read: `read ${q}`,
       links: `explored the links of ${q}`,
       write: `saved ${q}`,
@@ -1083,7 +1217,7 @@
       if (d !== lastDay) { h += `<div class="day">${d}</div>`; lastDay = d; }
       const ids = (e.ids || []).map(id => G.byId.get(id)).filter(Boolean);
       const chips = ids.length && e.op !== "read" || ids.length > 1 ? `<div class="list">${ids.slice(0, 8).map(n => `<button class="chip" data-id="${n.id}"><span class="dot${n.s ? " f" : ""}"></span>${esc(n.t)}</button>`).join("")}${ids.length > 8 ? `<span class="chip">+${ids.length - 8}</span>` : ""}</div>` : "";
-      const av = e.who === "you" ? `<span class="av you">Y</span>` : `<span class="av">${esc((e.who || "?")[0].toUpperCase())}</span>`;
+      const av = e.who === "you" ? `<span class="av you">${me()[0].toUpperCase()}</span>` : `<span class="av">${esc((e.who || "?")[0].toUpperCase())}</span>`;
       const meta = READ_OPS.has(e.op) && e.tok ? `${clock(e.t)}<br>${fmtN(e.tok)} tokens` : clock(e.t);
       h += `<div class="ev${fresh.has(e) ? " new" : ""}">${av}<div class="ev-b"><div class="ev-t">${evText(e)}</div>${chips}</div><div class="ev-m">${meta}</div></div>`;
     }
@@ -1358,6 +1492,8 @@
     { t: "Link a folder", run: () => linkFolder() },
     { t: "Show graph", run: () => setView("graph") },
     { t: "Show activity", run: () => setView("activity") },
+    { t: "Show health", run: () => setView("health") },
+    { t: "Show review", run: () => setView("review") },
     { t: "Open settings", k: "⌘,", run: () => openSettings() },
     { t: "Set up AI access", run: () => openSettings("ai") },
     { t: "Copy briefing for any AI", run: () => fetch("/a/start", { headers: { "X-Agent": "you" } }).then(r => r.text()).then(t => copy(t, "Briefing copied. Paste it into any AI chat.")) },
@@ -1375,9 +1511,9 @@
   async function runPalette() {
     const q = palIn.value.trim(), seq = ++palSeq;
     const cmds = COMMANDS().filter(c => !q || c.t.toLowerCase().includes(q.toLowerCase()));
-    let hits = [], us = 0;
+    let hits = [], us = 0, fixed = null;
     if (q) {
-      try { const r = await api("/api/search?k=30&q=" + encodeURIComponent(q)); hits = r.hits; us = r.us; } catch {}
+      try { const r = await api("/api/search?k=30&q=" + encodeURIComponent(q)); hits = r.hits; us = r.us; fixed = r.fixed; } catch {}
       if (seq !== palSeq) return;
     }
     palItems = [];
@@ -1386,11 +1522,11 @@
       const rec = recent.map(id => G.byId.get(id)).filter(Boolean).slice(0, 6);
       if (rec.length) { h += `<li class="grp">Recent</li>`; rec.forEach(n => { palItems.push({ id: n.id }); h += item(n.md ? ICON.doc : ICON.code, esc(n.t), "", n.r); }); }
     } else {
-      const words = q.toLowerCase().split(/\s+/).filter(w => w.length > 1 && !w.startsWith("#"));
+      const words = (fixed || q).toLowerCase().split(/\s+/).filter(w => w.length > 1 && !w.startsWith("#"));
       const hl = s => { let x = esc(s); for (const w of words) x = x.replace(new RegExp(`(${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "gi"), "<mark>$1</mark>"); return x; };
-      if (hits.length) h += `<li class="grp">Memories and files</li>`;
+      if (hits.length) h += `<li class="grp">${fixed ? `Nothing for “${esc(q)}”. Closest matches` : "Memories and files"}</li>`;
       hits.forEach(x => { palItems.push({ id: x.id }); h += item(/\.(md|markdown|mdx|txt)$/i.test(x.r) ? ICON.doc : ICON.code, hl(x.t), hl(x.snip), x.r.startsWith("Sources/") ? x.r.slice(8) : x.r); });
-      if (!hits.length) { palItems.push({ create: q }); h += `<li class="none" data-i="0">${ICON.plus.replace('class="ic"', 'class="ic" style="display:inline;vertical-align:-3px;margin-right:8px"')}Create a memory called “${esc(q)}”</li>`; }
+      if (!hits.length) { palItems.push({ create: q }); h += `<li class="none" data-i="0">${ICON.plus}Create a memory called “${esc(q)}”</li>`; }
     }
     if (q && !q.startsWith("#")) {
       // the same text an agent gets from `pirot ctx`, ready to paste into a web chat
@@ -1415,7 +1551,7 @@
     else if (it.create) newMemory(it.create);
   }
   let palT = 0;
-  palIn.addEventListener("input", () => { clearTimeout(palT); palT = setTimeout(runPalette, 50); });
+  palIn.addEventListener("input", () => { clearTimeout(palT); palT = setTimeout(runPalette, 25); });
   palIn.addEventListener("keydown", e => {
     if (e.key === "ArrowDown") { e.preventDefault(); palSel = Math.min(palItems.length - 1, palSel + 1); markPal(); }
     else if (e.key === "ArrowUp") { e.preventDefault(); palSel = Math.max(0, palSel - 1); markPal(); }
@@ -1550,7 +1686,7 @@
       const active = c.last_seen && aiState.now - c.last_seen < 120000;
       const tags = on && c.via?.length ? `<span class="ai-via">${c.via.map(v => `<i title="${v === "MCP" ? "Tools over MCP" : v === "Terminal" ? "Knows the pirot command from its instruction file" : "Gets a briefing when a session starts"}">${v}</i>`).join("")}</span>` : "";
       const use = on ? `<div class="ai-use${active ? " now" : ""}">${seen(c.last_seen, aiState.now)}${c.calls_24h ? ` · ${plural(c.calls_24h, "call", "calls")} today, ${fmtN(c.tokens_24h)} tokens` : ""}</div>` : "";
-      return `<div class="ai-card${on ? " on" : ""}"><div class="ai-ic">${PX.icon(c.kind === "terminal" ? "term" : c.kind === "editor" ? "code" : "app", "ic", 2)}</div>` +
+      return `<div class="ai-card${on ? " on" : ""}"><div class="ai-ic">${PX.icon(c.kind === "terminal" ? "term" : c.kind === "editor" ? "code" : "app")}</div>` +
         `<div class="meta"><div class="nm">${esc(c.name)}${on ? `<span class="ai-dot${active ? " now" : ""}" title="${active ? "Active now" : "Connected"}"></span>` : ""}${tags}</div>${use}<div class="pth">${esc(st)}</div>${model}</div>` +
         `<button class="sw${on ? " on" : ""}" data-ai="${c.id}" role="switch" aria-checked="${on}" aria-label="Connect ${esc(c.name)}"></button></div>`;
     };
@@ -1661,7 +1797,7 @@
   function splash() {
     const el = $("#splash");
     const reduce = cfg.motion === false || matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduce || sessionStorage.pirotSplash) { el.hidden = true; return Promise.resolve(); }
+    if (reduce || document.hidden || sessionStorage.pirotSplash) { el.hidden = true; return Promise.resolve(); }
     sessionStorage.pirotSplash = 1;
     const S = 6, cv = $("#splashCv"), c = cv.getContext("2d");
     cv.width = PX.SW * S; cv.height = PX.SH * S;
@@ -1672,14 +1808,14 @@
     // reveal from the bottom up with some noise, like a sprite loading on an old screen
     px.sort((a, b) => (b[1] + Math.random() * 9) - (a[1] + Math.random() * 9));
     return new Promise(done => {
-      const t0 = performance.now(), dur = 620;
+      const t0 = performance.now(), dur = 320;
       let shown = 0;
       const tick = t => {
         const n = Math.min(px.length, Math.ceil(px.length * Math.min(1, (t - t0) / dur)));
         for (; shown < n; shown++) { const [x, y, col] = px[shown]; c.fillStyle = col; c.fillRect(x * S, y * S, S, S); }
         if (shown < px.length) return requestAnimationFrame(tick);
         el.classList.add("t");
-        setTimeout(() => { el.classList.add("out"); done(); setTimeout(() => (el.hidden = true), 220); }, 520);
+        setTimeout(() => { el.classList.add("out"); done(); setTimeout(() => (el.hidden = true), 180); }, 160);
       };
       requestAnimationFrame(tick);
     });

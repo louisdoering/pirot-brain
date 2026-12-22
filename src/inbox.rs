@@ -55,7 +55,7 @@ pub fn count(vault: &Path) -> usize {
 
 pub fn park(vault: &Path, p: &Proposal) -> Result<(), String> {
     fs::create_dir_all(dir(vault)).map_err(|e| e.to_string())?;
-    fs::write(path(vault, &p.pid)?, serde_json::to_string_pretty(p).unwrap()).map_err(|e| e.to_string())
+    crate::text::write_atomic(&path(vault, &p.pid)?, serde_json::to_string_pretty(p).unwrap()).map_err(|e| e.to_string())
 }
 
 /// Move a proposal file into a subfolder (done / discarded): kept, never deleted.
@@ -84,7 +84,7 @@ fn mark_superseded(p: &Path, by_title: &str, date: &str) -> Result<(), String> {
         }
         _ => format!("---\n{line}---\n{raw}"),
     };
-    fs::write(p, out).map_err(|e| e.to_string())
+    crate::text::write_atomic(&p, out).map_err(|e| e.to_string())
 }
 
 /// Write an accepted memory into the brain. Returns the note id.
@@ -102,7 +102,7 @@ fn commit(b: &mut Brain, p: &Proposal) -> Result<String, String> {
                 return Err(format!("{} changed since; this fix no longer applies.", p.target));
             }
             crate::health::backup_note(&b.root, &rel)?;
-            fs::write(&f, raw.replace(&from, &to)).map_err(|e| e.to_string())?;
+            crate::text::write_atomic(&f, raw.replace(&from, &to)).map_err(|e| e.to_string())?;
         } else {
             for s in &d.supersedes {
                 let j = b.resolve_exact(s).ok_or_else(|| format!("[[{s}]] no longer exists"))?;

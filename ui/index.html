@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -98,6 +98,11 @@
           <button data-m="copy">Copy link [[…]]</button>
           <button data-m="delete" class="danger">Move to trash</button>
         </div>
+      </div>
+      <div class="conflict" id="conflict" hidden role="alert">
+        <span>This memory changed somewhere else while you were editing.</span>
+        <button class="btn" data-k="mine">Keep my version</button>
+        <button class="btn ghost" data-k="other">Use the other one</button>
       </div>
       <div class="doc-scroll" id="docScroll">
         <div class="doc-in">

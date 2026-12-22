@@ -46,7 +46,7 @@ pub fn miss(b: &Brain, q: &str) -> String {
         }
     }
     let _ = fs::create_dir_all(path(b).parent().unwrap());
-    let _ = fs::write(path(b), serde_json::to_string_pretty(&m).unwrap());
+    let _ = crate::text::write_atomic(&path(b), serde_json::to_string_pretty(&m).unwrap());
     let seen = if n > 1 { format!(" Known gap: asked {n} times.") } else { String::new() };
     format!("nothing in the brain about \"{q}\".{seen}\nIf you find out, save it: pirot save \"Title\" \"what you learned\" --type fact -s \"…\" -t tag\n~40t")
 }
@@ -57,7 +57,7 @@ pub fn gaps(b: &Brain) -> Vec<Miss> {
     let before = m.len();
     m.retain(|_, x| b.search(&x.q, 1).is_empty());
     if m.len() != before {
-        let _ = fs::write(path(b), serde_json::to_string_pretty(&m).unwrap());
+        let _ = crate::text::write_atomic(&path(b), serde_json::to_string_pretty(&m).unwrap());
     }
     let mut v: Vec<Miss> = m.into_values().filter(|x| x.n >= 2).collect();
     v.sort_by_key(|x| std::cmp::Reverse((x.n, x.last)));

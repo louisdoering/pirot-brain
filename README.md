@@ -7,12 +7,15 @@ A local second brain for you and your AI. Your AI saves what it learns here, and
 
 Everything stays on your machine. One Rust binary, a native desktop window, no cloud, no telemetry.
 
+![The graph view: notes as coloured dots, grouped by topic, with Pirot the parrot in the corner](docs/graph.jpg)
+
 ## What makes it different
 
 - **Built for agents first.** Answers are plain text with 5-character ids and hard token budgets. `brain_context` returns the best sections that fit the budget, then says how much more there is (`…[+120t]`), so the agent only pays for what it needs.
 - **You see your AI think.** When an agent reads or writes, the dots it touches pulse in the graph, Pirot the bird reacts, and the Activity view logs every read and write with the tokens it served.
 - **Linked folders.** Drop a folder onto the window. Pirot keeps a read-only, synced copy in `Sources/` (Markdown, notes, code, data), skipping `node_modules`, build output and large files. Originals are never touched.
 - **Memories know who wrote them.** Notes saved by an AI carry `by: <agent>` and show up highlighted in the graph and the sidebar.
+- **Fast, also when it grows.** With 10,000 notes a search takes about 1 ms and saving a note about 10 ms (measured on an Apple silicon Mac).
 - **Plain files.** The brain is a folder of Markdown files. Open it in any editor, back it up, sync it.
 
 ## Install on a Mac
@@ -36,11 +39,11 @@ On Linux or Windows, `cargo build --release` gives you `target/release/pirot`. `
 ## The app
 
 - **Graph**: every memory and linked file as a dot, coloured by island. Typed relations (`depends_on:: [[X]]`, replacements) as labelled arrows. Focus modes: All, Recent, By AI, Needs care, Archive.
-- **Document**: side peek or full page, with properties (type, certainty, confidence, project, valid since/until, replaced by, rule, aliases, private), backlinks and unlinked mentions. Right-click a memory to open, copy, reveal or delete it (with Undo).
+- **Document**: side peek or full page, with properties (type, certainty, confidence, project, valid since/until, replaced by, rule, aliases, private), backlinks and unlinked mentions. Checkboxes can be ticked in place. Renaming a memory updates the links to it. If an AI changes a memory while you edit it, you choose which version stays. Right-click a memory to open, copy, reveal or delete it (with Undo).
 - **Review**: what an AI wanted to save and Pirot held back, side by side with what it may contradict. Accept, replace, edit or discard. Pirot's own repair proposals show as a diff.
 - **Health**: a score, what needs care with one-click repair, how sure the brain is, islands, questions nobody could answer, this week, maintenance and snapshots with roll back.
 - **Activity**: what each AI read and saved, with the tokens it was served.
-- **Search** (`⌘K`) and **Settings** (`⌘,`).
+- **Search** (`⌘K`), which also finds notes when you mistype a word, and **Settings** (`⌘,`).
 
 ## How the brain stays good
 
@@ -116,7 +119,7 @@ Everything under `.pirot/` except `config.json`, `inbox/`, `trash/`, `backups/` 
 
 ## Security
 
-- The server listens on `127.0.0.1` only and rejects requests from other web origins.
+- The server listens on `127.0.0.1` only and rejects requests from other web origins and other host names, so a website you visit can't read your notes.
 - No network access, no telemetry.
 
 ## Tests

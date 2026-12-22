@@ -65,7 +65,7 @@ pub fn add_case(b: &Brain, q: &str, expect: &str) -> Result<String, String> {
     cs.retain(|c| c.q != q);
     cs.push(Case { q: q.into(), expect: b.notes[i].title.clone() });
     fs::create_dir_all(b.root.join(".pirot")).map_err(|e| e.to_string())?;
-    fs::write(b.root.join(".pirot/eval.json"), serde_json::to_string_pretty(&cs).unwrap()).map_err(|e| e.to_string())?;
+    crate::text::write_atomic(&b.root.join(".pirot/eval.json"), serde_json::to_string_pretty(&cs).unwrap()).map_err(|e| e.to_string())?;
     Ok(format!("eval case added ({} in all): \"{q}\" must find {}", cs.len(), b.notes[i].title))
 }
 
@@ -98,7 +98,7 @@ pub fn run(b: &mut Brain, before: Option<&crate::snapshot::Meta>) -> Report {
     r.worse = !r.problems.is_empty() && before.is_some();
     let d = b.root.join(".pirot/selftest");
     let _ = fs::create_dir_all(&d);
-    let _ = fs::write(d.join("last.json"), serde_json::to_string_pretty(&r).unwrap());
+    let _ = crate::text::write_atomic(&d.join("last.json"), serde_json::to_string_pretty(&r).unwrap());
     r
 }
 
@@ -110,7 +110,7 @@ pub fn last(b: &Brain) -> Option<Report> {
 pub fn accept_last(b: &Brain) {
     if let Some(mut r) = last(b) {
         r.worse = false;
-        let _ = fs::write(b.root.join(".pirot/selftest/last.json"), serde_json::to_string_pretty(&r).unwrap());
+        let _ = crate::text::write_atomic(&b.root.join(".pirot/selftest/last.json"), serde_json::to_string_pretty(&r).unwrap());
     }
 }
 

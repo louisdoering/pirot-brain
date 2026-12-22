@@ -6,11 +6,13 @@ use crate::text::{clip, compact, est_tokens};
 use serde_json::Value;
 
 pub fn search(b: &Brain, q: &str, k: usize) -> String {
-    let hits: Vec<(usize, f32)> = b.search(q, k.clamp(1, 50) + 10).into_iter().filter(|h| !crate::index::private(&b.notes[h.0])).take(k.clamp(1, 50)).collect();
+    let (found, fixed) = b.find(q, k.clamp(1, 50) + 10);
+    let hits: Vec<(usize, f32)> = found.into_iter().filter(|h| !crate::index::private(&b.notes[h.0])).take(k.clamp(1, 50)).collect();
     if hits.is_empty() {
         return format!("0 hits \"{q}\"");
     }
-    let mut s = String::new();
+    let mut s = fixed.as_ref().map(|f| format!("nothing for \"{q}\", closest: \"{f}\"\n")).unwrap_or_default();
+    let q = fixed.as_deref().unwrap_or(q);
     for (i, _) in hits {
         let n = &b.notes[i];
         s.push_str(&format!("{} {} · {}\n", n.id, n.title, b.snippet(i, q, 90)));

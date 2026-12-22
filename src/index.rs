@@ -257,7 +257,7 @@ fn describe(b: &Brain, gs: &mut [Island]) {
     cache.retain(|k, _| keys.contains(k));
     if dirty || cache.len() != before {
         let _ = fs::create_dir_all(p.parent().unwrap());
-        let _ = fs::write(&p, serde_json::to_string_pretty(&cache).unwrap());
+        let _ = crate::text::write_atomic(&p, serde_json::to_string_pretty(&cache).unwrap());
     }
 }
 
@@ -268,7 +268,7 @@ pub fn set_desc(b: &Brain, key: &str, desc: &str, by: &str) -> Result<(), String
     let p = b.root.join(".pirot/index/islands.json");
     let mut cache: BTreeMap<String, Cached> = fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     cache.insert(key.into(), Cached { sig: sig(b, g), desc: desc.trim().into(), by: by.into() });
-    fs::write(&p, serde_json::to_string_pretty(&cache).unwrap()).map_err(|e| e.to_string())
+    crate::text::write_atomic(&p, serde_json::to_string_pretty(&cache).unwrap()).map_err(|e| e.to_string())
 }
 
 fn foot(s: &mut String, next: &[String]) {
@@ -384,9 +384,9 @@ pub fn topic(q: &str) -> String {
 }
 
 fn rank(b: &Brain, q: &str) -> Vec<Pick> {
-    let q = &topic(q);
+    let (hits, fixed) = b.find(&topic(q), 16);
+    let q = &fixed.clone().unwrap_or_else(|| topic(q));
     let qw: Vec<String> = tokenize(q);
-    let hits = b.search(q, 16);
     let top = hits.first().map(|h| h.1).unwrap_or(1.0).max(1e-6);
     let emb = crate::embed::similar(b, q, 16);
     let mut picks: HashMap<usize, Pick> = HashMap::new();
@@ -400,6 +400,9 @@ fn rank(b: &Brain, q: &str) -> Vec<Pick> {
         } else {
             why.push("text matches".into());
         }
+        if fixed.is_some() {
+            why.push(format!("closest spelling: \"{q}\""));
+        }
         picks.insert(*i, Pick { i: *i, score: sc / top, why });
     }
     for (i, sim) in emb {
@@ -409,6 +412,8 @@ fn rank(b: &Brain, q: &str) -> Vec<Pick> {
             p.why.push(format!("similar meaning ({:.0}%)", sim * 100.0));
         }
     }
+    // private notes go before anything is said about them, their titles included
+    picks.retain(|i, _| !private(&b.notes[*i]));
     // one hop from the best hits: notes they link to get a small share
     let mut best: Vec<(usize, f32)> = picks.values().map(|p| (p.i, p.score)).collect();
     best.sort_by(|a, b| b.1.total_cmp(&a.1));

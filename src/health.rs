@@ -102,12 +102,7 @@ pub fn check(b: &Brain, cfg: &Config) -> Vec<Issue> {
     }
 
     // --- files the index could not read
-    let mut unreadable = vec![];
-    walk_md(&b.root, &b.root, &mut |rel| {
-        if !b.notes.iter().any(|n| n.rel == rel) {
-            unreadable.push(rel.to_string());
-        }
-    });
+    let unreadable: Vec<String> = b.unreadable.iter().map(|u| u.0.clone()).filter(|r| r.ends_with(".md")).collect();
     if !unreadable.is_empty() {
         v.push(issue("FILE_UNREADABLE", "error", "decision", unreadable.clone(), format!("{} not valid UTF-8 text.", n_of(unreadable.len(), "file is", "files are")), unreadable.iter().map(|r| format!("open {r} and save it as UTF-8")).collect()));
     }
@@ -184,20 +179,16 @@ pub fn check(b: &Brain, cfg: &Config) -> Vec<Issue> {
     }
 
     // --- duplicates: same words in the same order
-    let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut seen: HashMap<u64, usize> = HashMap::new();
     let mut dups = vec![];
     for (i, n) in b.notes.iter().enumerate() {
-        if n.src || !n.md || n.meta.contains_key("superseded_by") {
+        if n.src || !n.md || n.sig == 0 || n.meta.contains_key("superseded_by") {
             continue;
         }
-        let k = tokenize(crate::brain::strip_title(&n.body)).join(" ");
-        if k.split(' ').count() < 6 {
-            continue;
-        }
-        if let Some(&j) = seen.get(&k) {
+        if let Some(&j) = seen.get(&n.sig) {
             dups.push((j, i));
         } else {
-            seen.insert(k, i);
+            seen.insert(n.sig, i);
         }
     }
     if !dups.is_empty() {
@@ -283,22 +274,6 @@ pub fn check(b: &Brain, cfg: &Config) -> Vec<Issue> {
     v
 }
 
-fn walk_md(root: &Path, dir: &Path, f: &mut dyn FnMut(&str)) {
-    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
-        let name = e.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') || name == "node_modules" || name == "target" {
-            continue;
-        }
-        let p = e.path();
-        if p.is_dir() {
-            walk_md(root, &p, f);
-        } else if name.ends_with(".md") {
-            let rel = p.strip_prefix(root).unwrap_or(&p).to_string_lossy().replace('\\', "/");
-            f(&rel);
-        }
-    }
-}
-
 /// 0–100. Note problems count relative to the brain's size (5 broken links in 1 000 notes is
 /// fine, in 10 notes it isn't); a broken AI connection costs a fixed 10, unreadable files 15.
 pub fn score(b: &Brain, issues: &[Issue]) -> u32 {
@@ -367,7 +342,7 @@ pub fn heal(b: &mut Brain, cfg: &Config, plan_only: bool) -> Vec<String> {
                     let p = b.root.join(&rel);
                     let Ok(raw) = fs::read_to_string(&p) else { continue };
                     if let Some(rest) = raw.strip_prefix("---\n") {
-                        if fs::write(&p, format!("---\ncertainty: {label}\n{rest}")).is_ok() {
+                        if crate::text::write_atomic(&p, format!("---\ncertainty: {label}\n{rest}")).is_ok() {
                             n += 1;
                             log(&b.root, i.code, &format!("{rel}: certainty {label}"), &bk);
                         }

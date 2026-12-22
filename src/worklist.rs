@@ -93,7 +93,7 @@ pub fn set_status(b: &mut Brain, key: &str, to: &str, who: &str) -> Result<Strin
         front.push(format!("closed: {}", crate::schema::today()));
     }
     crate::health::backup_note(&b.root, &rel)?;
-    fs::write(&p, format!("---\n{}{}", front.join("\n"), &rest[end..])).map_err(|e| e.to_string())?;
+    crate::text::write_atomic(&p, format!("---\n{}{}", front.join("\n"), &rest[end..])).map_err(|e| e.to_string())?;
     let title = b.notes[i].title.clone();
     let id = b.notes[i].id.clone();
     crate::activity::log(&b.root, who, "status", &format!("{title}: {to}"), std::slice::from_ref(&id), 0);

@@ -74,7 +74,7 @@ fn create(vault: &Path, root: &Path) -> Result<PathBuf, String> {
         "---\ntags: [project]\npath: {}\n---\n# {name}\n\nShared memory for this project. Every AI reads it when a session starts.\n\n## Facts\n\n## Handoffs\n",
         root.display()
     );
-    fs::write(&p, body).map_err(|e| e.to_string())?;
+    crate::text::write_atomic(&p, body).map_err(|e| e.to_string())?;
     Ok(p)
 }
 
@@ -154,7 +154,7 @@ pub fn fact(vault: &Path, cwd: &Path, text: &str) -> Result<String, String> {
     };
     let t = fs::read_to_string(&p).map_err(|e| e.to_string())?;
     let item = text.trim().trim_start_matches("- ");
-    fs::write(&p, insert_in(&t, "Facts", &format!("- {item}"))).map_err(|e| e.to_string())?;
+    crate::text::write_atomic(&p, insert_in(&t, "Facts", &format!("- {item}"))).map_err(|e| e.to_string())?;
     Ok(format!("ok fact saved to {}/{}", DIR, p.file_name().unwrap().to_string_lossy()))
 }
 
@@ -178,14 +178,14 @@ pub fn handoff(vault: &Path, cwd: &Path, who: &str, text: &str) -> Result<String
         let old: String = all[..cut].iter().map(|(h, b)| format!("### {h}\n{b}\n\n")).collect();
         let ap = arch.join(p.file_name().unwrap());
         let prev = fs::read_to_string(&ap).unwrap_or_default();
-        let _ = fs::write(&ap, prev + &old);
+        let _ = crate::text::write_atomic(&ap, prev + &old);
         let head_end = t.find("\n## Handoffs").map(|i| i + "\n## Handoffs".len()).unwrap_or(t.len());
         let keep: String = all[cut..].iter().map(|(h, b)| format!("\n### {h}\n{b}\n")).collect();
         format!("{}\n{}", &t[..head_end], keep)
     } else {
         t
     };
-    fs::write(&p, t).map_err(|e| e.to_string())?;
+    crate::text::write_atomic(&p, t).map_err(|e| e.to_string())?;
     Ok(format!("ok handoff saved. The next AI in {} sees it when it starts.", name_of(&root)))
 }
 
